@@ -951,6 +951,68 @@ assert.equal(publishFetches, 2);
 assert.equal(editButton(blogTree).props.disabled, false);
 console.log('PASS: real blog-detail Edit sits beside Listen for the admin on every letter, opens blank letters automatically, opens/cancels/saves the editor, and keeps draft/published state.');
 console.log('PASS: real blog-detail publish control appears only for admin drafts, displays errors, and refreshes to the published view with success feedback.');
+// Real LetterEditor: HTML pasted into a blank letter must be saved as markup, not as escaped text.
+const editorSource = ts.transpileModule(readFileSync(new URL('../src/components/Blog/LetterEditor.tsx', import.meta.url), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+}).outputText;
+const editorExports = {};
+let fakeEditorHtml = '';
+const fakeEditor = {
+  get isEmpty() { return fakeEditorHtml === ''; },
+  getHTML: () => fakeEditorHtml || '<p></p>',
+  chain: () => new Proxy({}, { get: () => () => ({ run() {}, focus() { return this; } }) }),
+};
+const savedBodies = [];
+new Function('require', 'exports', 'fetch', editorSource)(name => {
+  if (name === 'react/jsx-runtime') return jsxRuntime;
+  if (name === 'react') return hookRuntime;
+  if (name === '@tiptap/react') return { EditorContent: () => null, useEditor: ({ content }) => { fakeEditorHtml = content; return fakeEditor; }, useEditorState: () => ({ active: {}, canUndo: false, canRedo: false }) };
+  if (name === '@tiptap/starter-kit') return { default: { configure: () => ({}) } };
+  if (name === 'react-icons/fa') return new Proxy({}, { get: () => () => null });
+  if (name === '@/lib/letterHtml') return letterHtml;
+  throw new Error(`Unexpected editor import: ${name}`);
+}, editorExports, async (url, options) => {
+  assert.equal(url, '/api/blog/three-years-six-months/draft');
+  savedBodies.push(JSON.parse(options.body).html);
+  return { ok: true, json: async () => ({ blog: { slug: 'three-years-six-months', content: JSON.parse(options.body).html } }) };
+});
+const expand = node => {
+  if (Array.isArray(node)) return node.flatMap(expand);
+  if (!node || typeof node !== 'object') return [];
+  if (typeof node.type === 'function' && node.type.length <= 1 && !['EditorContent'].includes(node.type.name) && node.type !== jsxRuntime.Fragment) {
+    const rendered = node.type(node.props);
+    if (rendered !== null) return expand(rendered);
+  }
+  return [node, ...expand(node.props?.children)];
+};
+const editorProps = { slug: 'three-years-six-months', initialHtml: '', onSaved: saved => savedBodies.push(['saved', saved.content]), onCancel() {} };
+const renderEditor = () => { hookIndex = 0; return expand(editorExports.default(editorProps)); };
+const byText = (nodes, text) => nodes.find(node => node.type === 'button' && [].concat(node.props.children).includes(text));
+hooks.length = 0;
+let editorTree = renderEditor();
+assert.equal(editorTree.some(node => node.type === 'textarea'), false, 'a blank letter opens in the formatting editor');
+byText(editorTree, 'Edit HTML').props.onClick(); hooks.length = 2;
+editorTree = renderEditor();
+const pasted = '<h5 class="highlight">Our First Thanksgiving <span class="emoji">🦃</span></h5><p>Oh <strong>Mila</strong></p>';
+editorTree.find(node => node.type === 'textarea').props.onChange({ target: { value: pasted } });
+editorTree = renderEditor();
+assert.equal(editorTree.find(node => node.type === 'textarea').props.value, pasted);
+assert.equal(byText(editorTree, 'Formatted').props.disabled, true, 'markup the formatting editor would drop cannot switch back');
+await byText(editorTree, 'Save').props.onClick();
+assert.equal(savedBodies[0], pasted, 'pasted HTML is saved as markup, not escaped text');
+// Plain-safe HTML can go back to the formatting editor with its text intact.
+hooks.length = 0; savedBodies.length = 0;
+editorTree = renderEditor();
+byText(editorTree, 'Edit HTML').props.onClick(); hooks.length = 2;
+editorTree = renderEditor();
+editorTree.find(node => node.type === 'textarea').props.onChange({ target: { value: '<p>Hi <em>Mila</em></p>' } });
+editorTree = renderEditor();
+assert.equal(byText(editorTree, 'Formatted').props.disabled, false);
+byText(editorTree, 'Formatted').props.onClick(); hooks.length = 2;
+editorTree = renderEditor();
+assert.equal(editorTree.some(node => node.type === 'textarea'), false);
+assert.equal(fakeEditorHtml, '<p>Hi <em>Mila</em></p>');
+console.log('PASS: real letter editor switches between Formatted and HTML, saves pasted HTML as markup, and keeps HTML-only markup out of the formatting editor.');
 
 const navSource = readFileSync(new URL('../src/components/Shared/TopNav/page.tsx', import.meta.url), 'utf8');
 const navCode = ts.transpileModule(navSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;

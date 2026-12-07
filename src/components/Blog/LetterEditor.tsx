@@ -27,10 +27,20 @@ const toggles = [
   { label: 'Quote', icon: FaQuoteRight, mark: 'blockquote', run: (e: Editor) => e.chain().focus().toggleBlockquote().run() },
 ] as const;
 
-// Letters with markup the rich editor would drop (images, spans, inline styles)
-// are edited as raw HTML instead, so nothing is silently stripped.
+type ModeProps = Props & { onSwitch: (html: string) => void };
+
+// Two modes over one letter. Formatted is a rich-text editor; HTML is the raw
+// source. Letters with markup the rich editor would drop (spans, h5, inline
+// styles, images) open as HTML and can only stay there, so nothing is silently
+// stripped. Pasting HTML source into the Formatted editor stores it as literal
+// text, which is why Edit HTML is always one click away.
 export default function LetterEditor(props: Props) {
-  return hasForeignMarkup(props.initialHtml) ? <HtmlLetterEditor {...props} /> : <RichLetterEditor {...props} />;
+  const [mode, setMode] = useState<'rich' | 'html'>(hasForeignMarkup(props.initialHtml) ? 'html' : 'rich');
+  const [html, setHtml] = useState(props.initialHtml);
+  const switchTo = (next: 'rich' | 'html') => (current: string) => { setHtml(current); setMode(next); };
+  return mode === 'html'
+    ? <HtmlLetterEditor {...props} initialHtml={html} onSwitch={switchTo('rich')} />
+    : <RichLetterEditor {...props} initialHtml={html} onSwitch={switchTo('html')} />;
 }
 
 async function saveLetter(slug: string, html: string): Promise<Blog> {
@@ -56,7 +66,7 @@ function Actions({ onCancel, onSave, isSaving, canSave, error }: { onCancel: () 
   </>;
 }
 
-function HtmlLetterEditor({ slug, initialHtml, onSaved, onCancel }: Props) {
+function HtmlLetterEditor({ slug, initialHtml, onSaved, onCancel, onSwitch }: ModeProps) {
   const [html, setHtml] = useState(initialHtml);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState('');
@@ -73,8 +83,15 @@ function HtmlLetterEditor({ slug, initialHtml, onSaved, onCancel }: Props) {
   };
   return (
     <div className="draft-editor mb-4">
-      <label htmlFor="letter-html" className="form-label">Letter text</label>
-      <p className="text-muted small mb-2">This letter has images or styling the formatting editor cannot keep, so it is edited as HTML.</p>
+      <div className="d-flex justify-content-between align-items-center gap-2 mb-1">
+        <label htmlFor="letter-html" className="form-label mb-0">Letter text</label>
+        <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => onSwitch(html)}
+          disabled={isSaving || hasForeignMarkup(html)}
+          title={hasForeignMarkup(html) ? 'This HTML has headings, spans, styles or images the formatting editor cannot keep.' : undefined}>
+          Formatted
+        </button>
+      </div>
+      <p className="text-muted small mb-2">Editing the letter&apos;s HTML. Paste or type HTML here and it is saved as written.</p>
       <textarea id="letter-html" className="form-control font-monospace" rows={18} value={html} autoFocus
         onChange={e => setHtml(e.target.value)} spellCheck />
       <Actions onCancel={onCancel} onSave={handleSave} isSaving={isSaving} canSave error={error} />
@@ -82,7 +99,7 @@ function HtmlLetterEditor({ slug, initialHtml, onSaved, onCancel }: Props) {
   );
 }
 
-function RichLetterEditor({ slug, initialHtml, onSaved, onCancel }: Props) {
+function RichLetterEditor({ slug, initialHtml, onSaved, onCancel, onSwitch }: ModeProps) {
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState('');
   const editor = useEditor({
@@ -135,8 +152,11 @@ function RichLetterEditor({ slug, initialHtml, onSaved, onCancel }: Props) {
           disabled={!state?.canUndo} onClick={() => editor?.chain().focus().undo().run()}><FaUndo aria-hidden /></button>
         <button type="button" className="btn btn-sm btn-outline-secondary" title="Redo" aria-label="Redo"
           disabled={!state?.canRedo} onClick={() => editor?.chain().focus().redo().run()}><FaRedo aria-hidden /></button>
+        <span className="draft-editor-divider" aria-hidden />
+        <button type="button" className="btn btn-sm btn-outline-secondary" disabled={!editor || isSaving}
+          onClick={() => editor && onSwitch(editor.isEmpty ? '' : editor.getHTML())}>Edit HTML</button>
       </div>
-      <p className="draft-editor-hint text-muted small mb-2">Emoji: press Win + . (Windows), Ctrl + Cmd + Space (Mac), or use your phone&apos;s emoji key.</p>
+      <p className="draft-editor-hint text-muted small mb-2">To paste HTML, choose <strong>Edit HTML</strong> first. Emoji: press Win + . (Windows), Ctrl + Cmd + Space (Mac), or use your phone&apos;s emoji key.</p>
       <EditorContent editor={editor} />
       <Actions onCancel={onCancel} onSave={handleSave} isSaving={isSaving} canSave={!!editor} error={error} />
       <style jsx global>{`
