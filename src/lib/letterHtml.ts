@@ -7,20 +7,28 @@ const EDITABLE_TAGS = new Set([
 
 export const MAX_LETTER_HTML_LENGTH = 200_000;
 
-// Attributes the editor's schema keeps; any other attribute (class, id, data-*,
-// style...) would be stripped on load even when the tag itself is editable.
+// Attributes the editor's schema keeps (tiptap StarterKit 3.x); any other
+// attribute (class, id, data-*, ...) would be stripped on load even when the
+// tag itself is editable. A code block keeps one `language-*` class on the
+// <code> directly inside <pre>; inline <code> keeps none.
 const EDITABLE_ATTRIBUTES: Record<string, Set<string>> = {
-  a: new Set(['href', 'target', 'rel']),
+  a: new Set(['href', 'target', 'rel', 'class', 'title']),
   ol: new Set(['start', 'type']),
 };
+const ATTRIBUTE = /([^\s"'=<>\/]+)\s*(?:=\s*("[^"]*"|'[^']*'|[^\s>]+))?/g;
 
 export function hasForeignMarkup(html: string) {
-  for (const [, tag, attributes] of html.matchAll(/<\/?\s*([a-z][a-z0-9-]*)([^>]*)>?/gi)) {
-    const name = tag.toLowerCase();
+  for (const match of html.matchAll(/<\/?\s*([a-z][a-z0-9-]*)([^>]*)>?/gi)) {
+    const name = match[1].toLowerCase();
     if (!EDITABLE_TAGS.has(name)) return true;
     const allowed = EDITABLE_ATTRIBUTES[name];
-    for (const [, attribute] of attributes.matchAll(/([^\s"'=<>\/]+)\s*(?:=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?/g)) {
-      if (!allowed?.has(attribute.toLowerCase())) return true;
+    for (const [, attribute, rawValue = ''] of match[2].matchAll(ATTRIBUTE)) {
+      const key = attribute.toLowerCase();
+      if (allowed?.has(key)) continue;
+      const value = rawValue.replace(/^["']|["']$/g, '').trim();
+      const codeBlockLanguage = name === 'code' && key === 'class' && /^language-[^\s]+$/.test(value)
+        && /<pre\b[^>]*>\s*$/i.test(html.slice(0, match.index));
+      if (!codeBlockLanguage) return true;
     }
   }
   return /\sstyle\s*=|\son[a-z]+\s*=|javascript:/i.test(html);
