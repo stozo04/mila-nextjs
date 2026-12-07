@@ -282,9 +282,16 @@ console.log('PASS: publish route and shared authorization reject unauthorized re
 
 const letterHtmlCode = ts.transpileModule(readFileSync(new URL('../src/lib/letterHtml.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const letterHtml = {};
-new Function('exports', letterHtmlCode)(letterHtml);
+new Function('require', 'exports', letterHtmlCode)(createRequire(import.meta.url), letterHtml);
 assert.equal(letterHtml.hasForeignMarkup(''), false);
 assert.equal(letterHtml.hasForeignMarkup('<h2>Month</h2><p><strong>b</strong> <em>i</em> <u>u</u> <s>s</s> 😊</p><ul><li>x</li></ul><ol><li>y</li></ol><blockquote><p>q</p></blockquote><p>a<br>b</p>'), false);
+// Attributes the editor would strip make markup foreign even on editable tags; the ones it keeps do not.
+for (const html of ['<a title="a>b" data-x="1">x</a>', '<a class=\'x>y\' id="z">x</a>', '<p class="highlight">x</p>', '<strong id="a">x</strong>', '<p data-x="1">x</p>', '<h2 class="x">t</h2>', '<p><code class="language-js">x</code></p>', '<pre><code class="language-js extra">x</code></pre>', '<pre><code class="other">x</code></pre>']) {
+  assert.equal(letterHtml.hasForeignMarkup(html), true, html);
+}
+for (const html of ['<a href="https://x" target="_blank" rel="noopener noreferrer nofollow">x</a>', '<a href="https://x" class="link" title="Mila">x</a>', '<ol start="3" type="a"><li>x</li></ol>', '<pre><code class="language-js">x</code></pre>', '<p>a<br/>b<br />c</p><hr>', '<p>2 &lt; 3 and a < b</p>', '<a title="a>b" href="x">x</a>']) {
+  assert.equal(letterHtml.hasForeignMarkup(html), false, html);
+}
 for (const html of ['<img src="x">', '<iframe src="x"></iframe>', '<p style="color:red">x</p>', '<script>x</script>', '<p onclick="x">x</p>', '<a href="javascript:x">x</a>', '<div>x</div>', '<table></table>', '<h3>x</h3>']) {
   assert.equal(letterHtml.hasForeignMarkup(html), true, html);
 }
@@ -951,6 +958,75 @@ assert.equal(publishFetches, 2);
 assert.equal(editButton(blogTree).props.disabled, false);
 console.log('PASS: real blog-detail Edit sits beside Listen for the admin on every letter, opens blank letters automatically, opens/cancels/saves the editor, and keeps draft/published state.');
 console.log('PASS: real blog-detail publish control appears only for admin drafts, displays errors, and refreshes to the published view with success feedback.');
+// Real LetterEditor: HTML pasted into a blank letter must be saved as markup, not as escaped text.
+const editorSource = ts.transpileModule(readFileSync(new URL('../src/components/Blog/LetterEditor.tsx', import.meta.url), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+}).outputText;
+const editorExports = {};
+let fakeEditorHtml = '';
+const fakeEditor = {
+  get isEmpty() { return fakeEditorHtml === ''; },
+  getHTML: () => fakeEditorHtml || '<p></p>',
+  chain: () => new Proxy({}, { get: () => () => ({ run() {}, focus() { return this; } }) }),
+};
+const savedBodies = [];
+new Function('require', 'exports', 'fetch', editorSource)(name => {
+  if (name === 'react/jsx-runtime') return jsxRuntime;
+  if (name === 'react') return hookRuntime;
+  if (name === '@tiptap/react') return { EditorContent: () => null, useEditor: ({ content }) => { fakeEditorHtml = content; return fakeEditor; }, useEditorState: () => ({ active: {}, canUndo: false, canRedo: false }) };
+  if (name === '@tiptap/starter-kit') return { default: { configure: () => ({}) } };
+  if (name === 'react-icons/fa') return new Proxy({}, { get: () => () => null });
+  if (name === '@/lib/letterHtml') return letterHtml;
+  throw new Error(`Unexpected editor import: ${name}`);
+}, editorExports, async (url, options) => {
+  assert.equal(url, '/api/blog/three-years-six-months/draft');
+  savedBodies.push(JSON.parse(options.body).html);
+  return { ok: true, json: async () => ({ blog: { slug: 'three-years-six-months', content: JSON.parse(options.body).html } }) };
+});
+const expand = node => {
+  if (Array.isArray(node)) return node.flatMap(expand);
+  if (!node || typeof node !== 'object') return [];
+  if (typeof node.type === 'function' && node.type.length <= 1 && !['EditorContent'].includes(node.type.name) && node.type !== jsxRuntime.Fragment) {
+    const rendered = node.type(node.props);
+    if (rendered !== null) return expand(rendered);
+  }
+  return [node, ...expand(node.props?.children)];
+};
+const editorProps = { slug: 'three-years-six-months', initialHtml: '', onSaved: saved => savedBodies.push(['saved', saved.content]), onCancel() {} };
+const renderEditor = () => { hookIndex = 0; return expand(editorExports.default(editorProps)); };
+const byText = (nodes, text) => nodes.find(node => node.type === 'button' && [].concat(node.props.children).includes(text));
+hooks.length = 0;
+let editorTree = renderEditor();
+assert.equal(editorTree.some(node => node.type === 'textarea'), false, 'a blank letter opens in the formatting editor');
+byText(editorTree, 'Edit HTML').props.onClick(); hooks.length = 2;
+editorTree = renderEditor();
+const pasted = '<h5 class="highlight">Our First Thanksgiving <span class="emoji">🦃</span></h5><p>Oh <strong>Mila</strong></p>';
+editorTree.find(node => node.type === 'textarea').props.onChange({ target: { value: pasted } });
+editorTree = renderEditor();
+assert.equal(editorTree.find(node => node.type === 'textarea').props.value, pasted);
+assert.equal(byText(editorTree, 'Formatted').props.disabled, true, 'markup the formatting editor would drop cannot switch back');
+await byText(editorTree, 'Save').props.onClick();
+assert.equal(savedBodies[0], pasted, 'pasted HTML is saved as markup, not escaped text');
+// Plain-safe HTML can go back to the formatting editor with its text intact.
+hooks.length = 0; savedBodies.length = 0;
+editorTree = renderEditor();
+byText(editorTree, 'Edit HTML').props.onClick(); hooks.length = 2;
+editorTree = renderEditor();
+editorTree.find(node => node.type === 'textarea').props.onChange({ target: { value: '<p>Hi <em>Mila</em></p>' } });
+editorTree = renderEditor();
+assert.equal(byText(editorTree, 'Formatted').props.disabled, false);
+byText(editorTree, 'Formatted').props.onClick(); hooks.length = 2;
+editorTree = renderEditor();
+assert.equal(editorTree.some(node => node.type === 'textarea'), false);
+assert.equal(fakeEditorHtml, '<p>Hi <em>Mila</em></p>');
+// A class on an otherwise editable tag keeps the letter in HTML: the formatting editor would strip it.
+byText(renderEditor(), 'Edit HTML').props.onClick(); hooks.length = 2;
+editorTree = renderEditor();
+editorTree.find(node => node.type === 'textarea').props.onChange({ target: { value: '<p class="highlight">Hi</p>' } });
+assert.equal(byText(renderEditor(), 'Formatted').props.disabled, true);
+hooks.length = 0;
+assert.ok(expand(editorExports.default({ ...editorProps, initialHtml: '<p class="highlight">Hi</p>' })).some(node => node.type === 'textarea'), 'a letter with classes opens as HTML');
+console.log('PASS: real letter editor switches between Formatted and HTML, saves pasted HTML as markup, and keeps HTML-only markup out of the formatting editor.');
 
 const navSource = readFileSync(new URL('../src/components/Shared/TopNav/page.tsx', import.meta.url), 'utf8');
 const navCode = ts.transpileModule(navSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
