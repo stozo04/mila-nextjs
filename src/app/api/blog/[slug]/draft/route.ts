@@ -1,6 +1,8 @@
+import { createClient as createServiceClient } from '@supabase/supabase-js';
 import { authorizeAdmin } from '@/utils/supabase/server';
-import { hasForeignMarkup, MAX_LETTER_HTML_LENGTH } from '@/lib/letterHtml';
+import { hasUnsafeMarkup, MAX_LETTER_HTML_LENGTH } from '@/lib/letterHtml';
 
+// Saves a letter's body, draft or published, without changing is_draft.
 export async function POST(request: Request, { params }: { params: Promise<{ slug: string }> }) {
   if (request.headers.get('origin') && request.headers.get('origin') !== new URL(request.url).origin) {
     return Response.json({ error: 'Invalid request origin.' }, { status: 403 });
@@ -16,12 +18,23 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
   if (typeof html !== 'string' || html.length > MAX_LETTER_HTML_LENGTH) {
     return Response.json({ error: 'The letter text is missing or too long.' }, { status: 400 });
   }
-  if (hasForeignMarkup(html)) {
-    return Response.json({ error: 'The letter contains formatting the editor cannot save.' }, { status: 400 });
+  if (hasUnsafeMarkup(html)) {
+    return Response.json({ error: 'The letter contains scripts, embeds, or event handlers, which letters cannot store.' }, { status: 400 });
   }
   const { data: blog, error } = await supabase.from('blogs')
-    .update({ content: html }).eq('slug', slug).eq('is_draft', true).select('*').maybeSingle();
-  if (error) return Response.json({ error: 'Unable to save the draft. Your text is still in the editor; try again.' }, { status: 500 });
-  if (!blog) return Response.json({ error: 'This letter is no longer a draft or is unavailable. Copy your text, then reload the page.' }, { status: 409 });
+    .update({ content: html }).eq('slug', slug).select('*').maybeSingle();
+  if (error) return Response.json({ error: 'Unable to save the letter. Your text is still in the editor; try again.' }, { status: 500 });
+  if (!blog) return Response.json({ error: 'This letter is unavailable. Copy your text, then reload the page.' }, { status: 404 });
+  if (!blog.is_draft) await discardNarration(slug);
   return Response.json({ blog }, { headers: { 'Cache-Control': 'no-store' } });
+}
+
+// The narration cache is keyed by slug, so a published letter's old audio must go
+// when its text changes. blog_audio is service-role only (no client grants).
+async function discardNarration(slug: string) {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) return console.error('Letter saved but narration cache not cleared: SUPABASE_SERVICE_ROLE_KEY is not set.');
+  const { error } = await createServiceClient(url, key, { auth: { persistSession: false } })
+    .from('blog_audio').delete().eq('slug', slug);
+  if (error) console.error('Letter saved but narration cache not cleared:', error.message);
 }

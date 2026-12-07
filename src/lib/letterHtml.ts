@@ -13,3 +13,11 @@ export function hasForeignMarkup(html: string) {
   }
   return /\sstyle\s*=|\son[a-z]+\s*=|javascript:/i.test(html);
 }
+
+// Markup that must never be stored in a letter body, whichever editor wrote it:
+// active content, page-level tags, inline event handlers, and script URLs.
+const UNSAFE_TAGS = /<\s*\/?\s*(script|iframe|object|embed|style|link|meta|base|form|input|button|textarea|select|svg|math)\b/i;
+
+export function hasUnsafeMarkup(html: string) {
+  return UNSAFE_TAGS.test(html) || /\son[a-z]+\s*=|javascript:|vbscript:|data:text\/html/i.test(html);
+}

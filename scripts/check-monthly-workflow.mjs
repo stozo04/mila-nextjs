@@ -288,9 +288,39 @@ assert.equal(letterHtml.hasForeignMarkup('<h2>Month</h2><p><strong>b</strong> <e
 for (const html of ['<img src="x">', '<iframe src="x"></iframe>', '<p style="color:red">x</p>', '<script>x</script>', '<p onclick="x">x</p>', '<a href="javascript:x">x</a>', '<div>x</div>', '<table></table>', '<h3>x</h3>']) {
   assert.equal(letterHtml.hasForeignMarkup(html), true, html);
 }
+for (const html of ['', '<p>plain</p>', '<p style="color:red"><span>x</span></p><img src="x"><h5>y</h5><hr>']) {
+  assert.equal(letterHtml.hasUnsafeMarkup(html), false, html);
+}
+for (const html of ['<script>x</script>', '<iframe src="x"></iframe>', '<img src="x" onerror="x">', '<a href="javascript:x">x</a>', '<style>p{}</style>', '<svg onload=x>', '<object data="x">', '<embed src="x">', '<form>']) {
+  assert.equal(letterHtml.hasUnsafeMarkup(html), true, html);
+}
 const draftHandlers = {};
 const draftCode = ts.transpileModule(readFileSync(new URL('../src/app/api/blog/[slug]/draft/route.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-new Function('require', 'exports', draftCode)(name => name === '@/lib/letterHtml' ? letterHtml : serverExports, draftHandlers);
+let narrationDeletes = [], savedIsDraft = true;
+const serviceSupabase = { createClient: (url, key) => {
+  assert.equal(key, 'service-role-test');
+  return { from(table) {
+    assert.equal(table, 'blog_audio');
+    return { delete: () => ({ eq: async (column, value) => { narrationDeletes.push([column, value]); return { error: null }; } }) };
+  } };
+} };
+new Function('require', 'exports', 'process', draftCode)(
+  name => name === '@/lib/letterHtml' ? letterHtml : name === '@supabase/supabase-js' ? serviceSupabase : serverExports,
+  draftHandlers,
+  { env: { NEXT_PUBLIC_SUPABASE_URL: 'http://supabase.test', SUPABASE_SERVICE_ROLE_KEY: 'service-role-test' } },
+);
+client.from = table => {
+  assert.equal(table, 'blogs');
+  return { update(values) {
+    updates.push(values);
+    const query = {
+      eq(column, value) { queryFilters.push([column, value]); return query; },
+      select(columns) { assert.equal(columns, '*'); return query; },
+      maybeSingle: async () => ({ data: matchingDraft ? { slug: 'three-years-three-months', is_draft: savedIsDraft, ...values } : null, error: publishDbError }),
+    };
+    return query;
+  } };
+};
 const draftRequest = body => new Request('http://localhost/api/blog/three-years-three-months/draft', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 const goodDraft = { html: '<p>First <strong>tooth</strong> 🦷</p>' };
 updates = []; queryFilters = []; publishDbError = null; matchingDraft = true;
@@ -301,23 +331,35 @@ assert.equal((await draftHandlers.POST(draftRequest(goodDraft), publishParams)).
 adminAllowed = true;
 assert.equal((await draftHandlers.POST(draftRequest(goodDraft), { params: Promise.resolve({ slug: '../bad' }) })).status, 400);
 assert.equal((await draftHandlers.POST(new Request('http://localhost/api/blog/test/draft', { method: 'POST', headers: { Origin: 'https://other.example' } }), publishParams)).status, 403);
-for (const body of [null, {}, { html: 42 }, { html: 'a'.repeat(letterHtml.MAX_LETTER_HTML_LENGTH + 1) }, { html: '<img src="x">' }]) {
+for (const body of [null, {}, { html: 42 }, { html: 'a'.repeat(letterHtml.MAX_LETTER_HTML_LENGTH + 1) }, { html: '<script>x</script>' }, { html: '<img src="x" onerror="x">' }]) {
   assert.equal((await draftHandlers.POST(draftRequest(body), publishParams)).status, 400);
 }
 assert.equal(updates.length, 0);
+// A draft stays a draft: only content is written, and narration is untouched.
 const draftResponse = await draftHandlers.POST(draftRequest(goodDraft), publishParams);
 assert.equal(draftResponse.status, 200);
 assert.equal(draftResponse.headers.get('Cache-Control'), 'no-store');
+assert.equal((await draftResponse.json()).blog.is_draft, true);
 assert.deepEqual(updates, [{ content: goodDraft.html }]);
-assert.deepEqual(queryFilters, [['slug', 'three-years-three-months'], ['is_draft', true]]);
+assert.deepEqual(queryFilters, [['slug', 'three-years-three-months']]);
+assert.deepEqual(narrationDeletes, []);
 assert.equal((await draftHandlers.POST(draftRequest({ html: '' }), publishParams)).status, 200);
 assert.deepEqual(updates[1], { content: '' });
+// A published letter stays published, accepts HTML the rich editor cannot represent, and drops its cached narration.
+savedIsDraft = false; updates = [];
+const rawHtml = { html: '<p style="color:red"><span>Hi</span></p><img src="x">' };
+const publishedResponse = await draftHandlers.POST(draftRequest(rawHtml), publishParams);
+assert.equal(publishedResponse.status, 200);
+assert.equal((await publishedResponse.json()).blog.is_draft, false);
+assert.deepEqual(updates, [{ content: rawHtml.html }]);
+assert.deepEqual(narrationDeletes, [['slug', 'three-years-three-months']]);
 matchingDraft = false;
-assert.equal((await draftHandlers.POST(draftRequest(goodDraft), publishParams)).status, 409);
-publishDbError = { message: 'Database unavailable' };
+assert.equal((await draftHandlers.POST(draftRequest(goodDraft), publishParams)).status, 404);
+publishDbError = { message: 'Database unavailable' }; matchingDraft = true;
 assert.equal((await draftHandlers.POST(draftRequest(goodDraft), publishParams)).status, 500);
-publishDbError = null; matchingDraft = true;
-console.log('PASS: draft save route rejects unauthorized/invalid/foreign-markup requests, updates only the selected draft text, and handles published/error results.');
+assert.equal(narrationDeletes.length, 1);
+publishDbError = null; matchingDraft = true; savedIsDraft = true;
+console.log('PASS: letter save route rejects unauthorized/invalid/unsafe requests, writes only content (draft or published, is_draft unchanged), and clears narration only for published letters.');
 
 // A service-role client must reject drafts before looking up even cached audio.
 const audioHandlers = {};
@@ -647,6 +689,27 @@ for (const [props, label] of [
   assert.equal(renderGallery(props).some(node => node.type === photoModal), false);
 }
 console.log('PASS: real gallery viewer/actions, busy state, success/error feedback, both-role badges/glow, exact URL preview, missing-letter controls, and metadata hidden on reader/account switch/logout.');
+// View More must reflect visible items, not raw Storage entries (rename logs, .keep markers).
+const folderObjects = ['a.jpg', 'b.mp4', 'rename_log.txt', 'c.jpg', '.keep', 'notes.txt', 'z_rename_log.txt']
+  .map(name => ({ id: name, name, metadata: {} }));
+const listCalls = [];
+galleryClient.storage = { from: () => ({
+  list: async (folder, { limit, offset }) => { listCalls.push([offset, limit]); return { data: folderObjects.slice(offset, offset + limit), error: null }; },
+}) };
+const viewMore = nodes => nodes.find(node => node.type === 'button' && /rounded-pill/.test(node.props.className ?? ''));
+const tileNames = nodes => nodes.filter(node => node.props?.['aria-label']?.startsWith('View photo ') || node.props?.['aria-label']?.startsWith('Video ')).map(node => node.props['aria-label']);
+const pagedProps = { folder: 'birthday/three-years-three-months', limit: 2 };
+hooks.length = 0; renderGallery(pagedProps); await settle();
+let paged = renderGallery(pagedProps);
+assert.deepEqual(tileNames(paged), ['View photo a.jpg', 'Video b.mp4']);
+assert.equal(viewMore(paged).props.disabled, false);
+viewMore(paged).props.onClick();
+renderGallery(pagedProps); await settle();
+paged = renderGallery(pagedProps);
+assert.deepEqual(tileNames(paged), ['View photo a.jpg', 'Video b.mp4', 'View photo c.jpg']);
+assert.equal(viewMore(paged).props.disabled, true, 'only non-media objects remain, so View More must be disabled');
+assert.equal(new Set(tileNames(paged)).size, 3);
+console.log('PASS: gallery pages by visible photos/videos, skips non-media objects, and disables View More when no visible item remains.');
 
 const blogSource = readFileSync(new URL('../src/app/(protected)/blogs/[slug]/BlogDetail.tsx', import.meta.url), 'utf8');
 const blogCode = ts.transpileModule(blogSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
@@ -667,8 +730,8 @@ new Function('require', 'exports', 'fetch', blogCode)(name => {
   if (name === 'html-react-parser') return { default: text => text };
   if (name === 'next/image' || name === '@/app/loading') return { default: () => null };
   if (name === 'next/dynamic') return { default: () => draftEditorStub };
-  if (name === '@/lib/letterHtml') return letterHtml;
   if (name === '@/lib/media') return mediaModule;
+  if (name === 'react-icons/fa') return { FaPen: () => null };
   throw new Error(`Unexpected blog import: ${name}`);
 }, blogExports, async (url, options) => {
   assert.equal(url, '/api/blog/three-years-three-months/publish');
@@ -679,14 +742,48 @@ new Function('require', 'exports', 'fetch', blogCode)(name => {
 const renderBlog = () => { hookIndex = 0; return flatten(blogExports.default({ slug: draftRow.slug })); };
 const loadBlog = async () => { hooks.length = 0; renderBlog(); await settle(); return renderBlog(); };
 const publishButton = nodes => nodes.find(node => node.type === 'button' && node.props.children === 'Publish Letter');
+const editButton = nodes => nodes.find(node => node.type === 'button' && /letter-edit-button/.test(node.props.className ?? ''));
+const listenButton = nodes => nodes.find(node => node.props?.className === 'listen-button');
+const editorNode = nodes => nodes.find(node => node.type === draftEditorStub);
+// Readers get neither Edit nor Publish, and a blank letter is not opened for them.
 adminAllowed = false;
 assert.equal(publishButton(await loadBlog()), undefined);
-adminAllowed = true; draftRow.is_draft = false;
+draftRow.is_draft = false; draftRow.content = '  ';
+let blogTree = await loadBlog();
+assert.equal(editButton(blogTree), undefined);
+assert.equal(editorNode(blogTree), undefined);
+// A blank letter opens straight into the editor for Steven.
+adminAllowed = true;
+blogTree = await loadBlog();
+assert.equal(editorNode(blogTree).props.initialHtml, '  ');
+assert.equal(editButton(blogTree).props.disabled, true);
+assert.equal(listenButton(blogTree).props.disabled, true);
+draftRow.content = 'A letter';
 const publishedDetailTree = await loadBlog();
 assert.equal(publishButton(publishedDetailTree), undefined);
 assert.ok(publishedDetailTree.some(node => node.props?.className === 'blog-header letter-header mb-4'));
+// Published letters: Edit sits beside Listen; saving keeps it published and drops loaded audio.
+const controls = publishedDetailTree.find(node => node.props?.className === 'letter-controls');
+assert.ok(flatten(controls).includes(editButton(publishedDetailTree)));
+assert.ok(flatten(controls).includes(listenButton(publishedDetailTree)));
+assert.equal(listenButton(publishedDetailTree).props.disabled, false);
+assert.equal(editorNode(publishedDetailTree), undefined);
+editButton(publishedDetailTree).props.onClick();
+blogTree = renderBlog();
+assert.equal(listenButton(blogTree).props.disabled, true);
+editorNode(blogTree).props.onSaved({ ...draftRow, content: '<p>Revised</p>' });
+blogTree = renderBlog();
+assert.equal(blogTree.find(node => node.props?.role === 'status').props.children, 'Letter saved.');
+assert.equal(publishButton(blogTree), undefined);
+// Foreign markup no longer blocks editing; the editor chooses its HTML mode.
+draftRow.content = '<p>x</p><img src="y">';
+blogTree = await loadBlog();
+editButton(blogTree).props.onClick();
+blogTree = renderBlog();
+assert.equal(editorNode(blogTree).props.initialHtml, '<p>x</p><img src="y">');
+draftRow.content = 'A letter';
 draftRow.is_draft = true;
-let blogTree = await loadBlog();
+blogTree = await loadBlog();
 assert.ok(publishButton(blogTree));
 assert.equal(blogTree.some(node => node.props?.className === 'alert alert-info'), false);
 assert.equal(blogTree.some(node => node.props?.children === 'Draft — visible only to Steven.'), false);
@@ -695,16 +792,14 @@ assert.equal(publishingControls.props.children[0].props.className, 'draft-action
 assert.ok(flatten(publishingControls.props.children[0]).includes(publishButton(blogTree)));
 assert.equal(publishingControls.props.children[1].props.className, 'letter-greeting mb-0');
 assert.equal(publishingControls.props.children[2].props.className, 'letter-date');
-assert.equal(publishingControls.props.children[3].props.className, 'listen-button');
-assert.equal(blogTree.find(node => node.props?.className === 'listen-button').props.disabled, true);
-// Edit Draft opens the editor in place of the body and locks publishing until it closes.
-const editButton = nodes => nodes.find(node => node.type === 'button' && node.props.children === 'Edit Draft');
-const editorNode = nodes => nodes.find(node => node.type === draftEditorStub);
+assert.equal(publishingControls.props.children[3].props.className, 'letter-controls');
+assert.equal(listenButton(blogTree).props.disabled, true);
+// Edit opens the editor in place of the body and locks publishing until it closes.
 assert.ok(editButton(blogTree));
 assert.equal(editorNode(blogTree), undefined);
 editButton(blogTree).props.onClick();
 blogTree = renderBlog();
-assert.equal(editButton(blogTree), undefined);
+assert.equal(editButton(blogTree).props.disabled, true);
 assert.equal(publishButton(blogTree).props.disabled, true);
 assert.equal(blogTree.some(node => node.props?.className === 'blog-content mb-4'), false);
 assert.equal(editorNode(blogTree).props.initialHtml, 'A letter');
@@ -721,13 +816,6 @@ assert.equal(editorNode(blogTree), undefined);
 assert.equal(blogTree.find(node => node.props?.className === 'blog-content mb-4').props.children, '<p><strong>Saved</strong></p>');
 assert.equal(blogTree.find(node => node.props?.role === 'status').props.children, 'Draft saved.');
 assert.equal(publishButton(blogTree).props.disabled, false);
-draftRow.content = '<p>x</p><img src="y">';
-blogTree = await loadBlog();
-editButton(blogTree).props.onClick();
-blogTree = renderBlog();
-assert.equal(editorNode(blogTree), undefined);
-assert.match(blogTree.find(node => node.props?.role === 'alert').props.children, /cannot keep/);
-draftRow.content = 'A letter';
 blogTree = await loadBlog();
 publishFails = true;
 await publishButton(blogTree).props.onClick();
@@ -740,8 +828,8 @@ blogTree = renderBlog();
 assert.equal(publishButton(blogTree), undefined);
 assert.match(blogTree.find(node => node.props?.role === 'status').props.children, /Letter published/);
 assert.equal(publishFetches, 2);
-assert.equal(editButton(blogTree), undefined);
-console.log('PASS: real blog-detail Edit Draft opens/cancels/saves the editor and locks publishing while editing; foreign markup is refused.');
+assert.equal(editButton(blogTree).props.disabled, false);
+console.log('PASS: real blog-detail Edit sits beside Listen for the admin on every letter, opens blank letters automatically, opens/cancels/saves the editor, and keeps draft/published state.');
 console.log('PASS: real blog-detail publish control appears only for admin drafts, displays errors, and refreshes to the published view with success feedback.');
 
 const navSource = readFileSync(new URL('../src/components/Shared/TopNav/page.tsx', import.meta.url), 'utf8');

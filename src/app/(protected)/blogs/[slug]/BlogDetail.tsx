@@ -8,11 +8,11 @@ import parse from 'html-react-parser';
 import Loading from '@/app/loading';
 import { normalizeYoutubeUrl } from "@/lib/youtube";
 import { Blog } from "@/types/blog";
-import { hasForeignMarkup } from "@/lib/letterHtml";
 import { toMediaUrl } from "@/lib/media";
+import { FaPen } from "react-icons/fa";
 
 // Only Steven ever opens the editor, so readers never download it.
-const DraftLetterEditor = dynamic(() => import("@/components/Blog/DraftLetterEditor"), { ssr: false });
+const LetterEditor = dynamic(() => import("@/components/Blog/LetterEditor"), { ssr: false });
 
 const fetchBlogData = async (slug: string) => {
   const { data, error } = await supabase
@@ -62,7 +62,8 @@ const BlogDetailPage = ({ slug }: { slug: string }) => {
       setIsAdmin(admin === true);
       setPublishNotice('');
       setPublishError('');
-      setIsEditing(false);
+      // A letter with no body yet opens straight into the editor for Steven.
+      setIsEditing(admin === true && !!blogData && !blogData.content?.trim());
       setIsLoading(false);
     };
     loadBlog();
@@ -87,20 +88,19 @@ const BlogDetailPage = ({ slug }: { slug: string }) => {
   };
 
   const handleEdit = () => {
-    if (!blog) return;
+    if (!blog || !isAdmin) return;
     setPublishNotice('');
     setPublishError('');
-    if (hasForeignMarkup(blog.content)) {
-      setPublishError('This draft has formatting the editor cannot keep (images, embeds, or inline styles). Edit it in Supabase instead.');
-      return;
-    }
     setIsEditing(true);
   };
 
-  const handleDraftSaved = (saved: Blog) => {
+  const handleLetterSaved = (saved: Blog) => {
     setBlog(saved);
     setIsEditing(false);
-    setPublishNotice('Draft saved.');
+    // The server discarded the old narration, so drop any audio loaded this visit too.
+    if (audioUrl) URL.revokeObjectURL(audioUrl);
+    setAudioUrl(null);
+    setPublishNotice(saved.is_draft ? 'Draft saved.' : 'Letter saved.');
   };
 
   const handleListen = async () => {
@@ -173,16 +173,22 @@ const BlogDetailPage = ({ slug }: { slug: string }) => {
       {/* Header with Listen control */}
       <div className={`blog-header letter-header mb-4${blog.is_draft && isAdmin ? ' has-publish' : ''}`}>
         {blog.is_draft && isAdmin && <div className="draft-actions">
-          {!isEditing && <button className="btn btn-outline-primary" onClick={handleEdit} disabled={isPublishing}>Edit Draft</button>}
           <button className="btn btn-success" onClick={handlePublish} disabled={isPublishing || isEditing}>
             {isPublishing ? 'Publishing…' : 'Publish Letter'}
           </button>
         </div>}
         <h4 className="letter-greeting mb-0">My Precious Mila,</h4>
         <strong className="letter-date">{formatDate(blog.date)}</strong>
+        <div className="letter-controls">
+        {isAdmin && (
+          <button type="button" className="btn btn-sm btn-outline-secondary letter-edit-button" onClick={handleEdit}
+            disabled={isEditing || isPublishing}>
+            <FaPen aria-hidden /> Edit
+          </button>
+        )}
         <button
           onClick={handleListen}
-          disabled={isAudioLoading || blog.is_draft || !blog.content.trim()}
+          disabled={isAudioLoading || isEditing || blog.is_draft || !blog.content.trim()}
           className="listen-button"
           style={{
             background: 'none',
@@ -235,6 +241,7 @@ const BlogDetailPage = ({ slug }: { slug: string }) => {
             </>
           )}
         </button>
+        </div>
       </div>
 
       {/* Audio player (once loaded) */}
@@ -258,7 +265,7 @@ const BlogDetailPage = ({ slug }: { slug: string }) => {
 
       {/* Blog content */}
       {isEditing ? (
-        <DraftLetterEditor slug={slug} initialHtml={blog.content} onSaved={handleDraftSaved} onCancel={() => setIsEditing(false)} />
+        <LetterEditor slug={slug} initialHtml={blog.content} onSaved={handleLetterSaved} onCancel={() => setIsEditing(false)} />
       ) : (
         <div className="blog-content mb-4">
           {parse(blog.content)}
@@ -409,7 +416,8 @@ const BlogDetailPage = ({ slug }: { slug: string }) => {
         .letter-greeting { grid-area: greeting; }
         .letter-date { grid-area: date; }
         .letter-header .draft-actions { grid-area: publish; justify-self: end; display: flex; flex-wrap: wrap; gap: 8px; }
-        .letter-header .listen-button { grid-area: listen; justify-self: end; }
+        .letter-header .letter-controls { grid-area: listen; justify-self: end; display: flex; align-items: center; gap: 8px; }
+        .letter-header .letter-edit-button { display: inline-flex; align-items: center; gap: 6px; width: auto; border-radius: 20px; }
         @keyframes spin {
           0% { transform: rotate(0deg); }
           100% { transform: rotate(360deg); }

@@ -15,7 +15,8 @@ Steven can write or revise any letter's body from the letter page — draft or p
 - `notes-cancel` discards unsaved edits and restores the rendered draft unchanged.
 - `notes-error` keeps the editor open with the typed text and shows the server's message when a save fails.
 - `notes-guard` rejects anonymous callers (401), non-admins (403), and an unknown slug (404) server-side.
-- `notes-foreign-markup` refuses to open the editor on a letter whose body contains markup the editor cannot represent (images, embeds, tables, inline styles), so edits made outside the site are never silently dropped.
+- `notes-html` opens a plain HTML text box labelled `Letter text`, instead of the formatting editor, on a letter whose body contains markup the formatting editor cannot represent (images, spans, inline styles, other headings), so that markup is never silently dropped.
+- `notes-unsafe` rejects scripts, embedded frames, forms, and inline event handlers server-side (400), whichever editor sent them.
 
 ## How to get to it (user POV)
 
@@ -38,7 +39,7 @@ Preconditions:
 - **Open the editor.** On a letter with editor-safe text, choose **Edit**. The body becomes an editable region labelled `Letter text` containing the saved letter, with the formatting toolbar above it, with **Save** and **Cancel** below it. **Edit** and **Listen** are disabled while editing.
 - **Check formatting.** Type a word, select it, and choose **Bold**; the word renders bold and **Bold** shows pressed. Repeat for **Italic** and **Underline**. Paste an emoji; it appears inline.
 - **Check cancel.** Type a short string, then choose **Cancel**. The rendered draft returns unchanged; reopening the editor shows the saved text, not the typed string.
-- **Check the refusal.** On a letter containing images or inline styles, choose **Edit**. An error explains the letter has formatting the editor cannot keep, and the body is unchanged.
+- **Check the HTML box.** On a letter containing images or inline styles, choose **Edit**. A monospace text box labelled `Letter text` shows the letter's raw HTML, with a note that it is edited as HTML, and **Save** and **Cancel** below it. No formatting toolbar is shown. **Cancel** restores the rendered letter unchanged.
 - **Stop at the save.** Do not press **Save** unless Steven approved a write for this run. With approval: type two paragraphs with one bold and one underlined word and an emoji, save, confirm "Draft saved." and the same formatting on the rendered draft, reload to confirm persistence, then restore the original text and save again.
 - **Verify the logic offline.** Run `node scripts/check-monthly-workflow.mjs`, which exercises the save handler's guards and draft-only update without network access.
 - **Proof.** Screenshot a published letter with **Edit** beside **Listen** (admin) and without it (non-admin), the empty letter's open editor, the open editor on a filled letter, plus the `401` output. State whether the save path was exercised and with whose approval.
@@ -47,9 +48,9 @@ Preconditions:
 
 - **Saved text is the letter.** There is no separate private notes field: whatever is in the draft when **Publish Letter** is pressed is what readers see. On a published letter, **Save** is immediately live for readers — there is no unpublish.
 - Saving a published letter does not refresh the search index; letter search shows the old text until the index is rebuilt on the admin search-index page.
-- The editor saves HTML, the same format published letters use. Photos, videos, and inline colours are not typed here — images come from the journey card gallery's featured/detail buttons. Markup added through Supabase that the editor cannot represent makes it refuse to open (`notes-foreign-markup`).
+- The editor saves HTML, the same format published letters use. Photos, videos, and inline colours are not typed here — images come from the journey card gallery's featured/detail buttons. Markup the formatting editor cannot represent switches **Edit** to the HTML text box (`notes-html`).
 - There is no emoji button: browsers cannot open the operating system's picker from a page, so emoji come from the system picker or keyboard.
 - Draft letters 404 for non-admins, so a missing **Edit** on a draft in a reader tab is proven by the 404, not by an absent button.
 - **Listen** stays disabled on drafts and on blank letters even after text is saved; narration only runs on a published letter with a body.
-- At last count (2026-12-07) about 21 of 72 letters held images, embeds, or inline styles in their body, so **Edit** refuses those. That is intended: editing them here would silently strip the markup.
+- At last count (2026-12-07) about 21 of 72 letters held spans, `h5` headings, or inline styles in their body, so **Edit** opens those in the HTML text box. Assert which editor appeared before asserting on its controls.
 - Two open tabs can overwrite each other: the last **Save** wins. Reload before editing in a second tab.

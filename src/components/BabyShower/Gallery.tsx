@@ -31,33 +31,43 @@ const Gallery: React.FC<GalleryProps> = ({ folder, limit = 3, letterImages, rend
     // be a synchronous setState in an effect body — an extra render pass.
     const [isLoading, setIsLoading] = useState<boolean>(true);
     const [offset, setOffset] = useState<number>(0);
+    const [nextOffset, setNextOffset] = useState<number>(0);
     const [selectedImage, setSelectedImage] = useState<string | null>(null);
     const [hasMore, setHasMore] = useState<boolean>(true);
     const [error, setError] = useState('');
     const photoUrl = (filename: string) => mediaUrl(`${folder}/${filename}`);
 
+    // Storage lists every object, but only photos and videos are shown. Read
+    // raw pages until one more visible item than a page's worth is found (or
+    // the folder ends), so a page is never short just because it held a
+    // rename log, and View More is offered only when a visible item remains.
+    // nextOffset is the raw position just after the last item shown.
     const fetchImages = async () => {
         try {
-            const { data, error } = await supabase
-                .storage
-                .from('mila_storage_bucket')
-                .list(`${folder}`, {
-                    limit: limit,
-                    offset: offset,
-                    sortBy: { column: 'name', order: 'asc' }
-                });
-
-            if (error) {
-                throw error;
-            }
-
-            if (data) {
-                if (data.length < limit) {
-                    setHasMore(false);
+            const visible: { file: FileObject; after: number }[] = [];
+            let cursor = offset;
+            let exhausted = false;
+            while (visible.length <= limit && !exhausted) {
+                const { data, error } = await supabase
+                    .storage
+                    .from('mila_storage_bucket')
+                    .list(`${folder}`, {
+                        limit: limit,
+                        offset: cursor,
+                        sortBy: { column: 'name', order: 'asc' }
+                    });
+                if (error) throw error;
+                const page = data ?? [];
+                for (const file of page) {
+                    cursor++;
+                    if (file.id && (isPhoto(file) || isVideo(file))) visible.push({ file, after: cursor });
                 }
-                const photos = data.filter(image => image.id && (isPhoto(image) || isVideo(image)));
-                setImages(prevImages => offset > 0 ? [...prevImages, ...photos] : photos);
+                if (page.length < limit) exhausted = true;
             }
+            const shown = visible.slice(0, limit);
+            setHasMore(visible.length > limit);
+            setNextOffset(shown.length ? shown[shown.length - 1].after : cursor);
+            setImages(prevImages => offset > 0 ? [...prevImages, ...shown.map(v => v.file)] : shown.map(v => v.file));
         } catch (error) {
             console.error('Error fetching images:', error);
             setError('Unable to load photos. Please reload the page.');
@@ -89,7 +99,7 @@ const Gallery: React.FC<GalleryProps> = ({ folder, limit = 3, letterImages, rend
         // synchronous setState.
         setIsLoading(true);
         setError('');
-        setOffset(prevOffset => prevOffset + limit);
+        setOffset(nextOffset);
     };
 
     return (
