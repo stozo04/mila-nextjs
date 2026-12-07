@@ -1,6 +1,6 @@
 # Blog letter
 
-A letter renders as a dated note from Papa to Mila, with a **Listen** control that streams an AI narration of the text, an optional detail image, YouTube embed and photo gallery that open in a lightbox, and — for the admin on a draft — a **Publish Letter** button.
+A letter renders as a dated note from Papa to Mila, with a **Listen** control that streams an AI narration of the text, an optional detail image, YouTube embed and photo gallery that open in a lightbox, an admin-only **Edit** button beside **Listen** on every letter, and — for the admin on a draft — a **Publish Letter** button.
 
 ## Sub-features
 
@@ -8,6 +8,7 @@ A letter renders as a dated note from Papa to Mila, with a **Listen** control th
 - `letter-signoff` closes with "With all the love in the world," and "Your Papa".
 - `letter-listen` requests narration and swaps the control for an audio player. Billable — presence only.
 - `letter-listen-disabled` disables **Listen** on a draft or an empty letter.
+- `letter-edit` shows **Edit** beside **Listen** for the admin on every letter and never for a non-admin; the editor itself is covered in [draft letter notes](./draft-letter-notes.md).
 - `letter-publish` shows **Publish Letter** for the admin on a draft, and hides it once published. Mutating — presence only.
 - `letter-media` renders the detail image, a normalized YouTube embed, and any additional images.
 - `letter-lightbox` opens a clicked image full-size and closes it via the corner control or the backdrop.
