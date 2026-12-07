@@ -710,6 +710,49 @@ assert.deepEqual(tileNames(paged), ['View photo a.jpg', 'Video b.mp4', 'View pho
 assert.equal(viewMore(paged).props.disabled, true, 'only non-media objects remain, so View More must be disabled');
 assert.equal(new Set(tileNames(paged)).size, 3);
 console.log('PASS: gallery pages by visible photos/videos, skips non-media objects, and disables View More when no visible item remains.');
+// The gender reveal page must stop paging at the end of its folder (it once kept View More enabled forever).
+const genderCode = ts.transpileModule(readFileSync(new URL('../src/app/(protected)/gender-reveal/page.tsx', import.meta.url), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+}).outputText;
+const genderExports = {};
+new Function('require', 'exports', genderCode)(name => {
+  if (name === 'react/jsx-runtime') return jsxRuntime;
+  if (name === 'react') return { ...hookRuntime, Suspense: ({ children }) => children };
+  if (name === 'next/image') return { default: photoImage };
+  if (name === '@/app/loading') return { default: () => null };
+  if (name === '@/lib/supabase') return { supabase: galleryClient };
+  if (name === '@/lib/media') return mediaModule;
+  if (name === '@/components/BabyShower/Gallery') return galleryExports;
+  throw new Error(`Unexpected gender reveal import: ${name}`);
+}, genderExports);
+const genderObjects = Array.from({ length: 6 }, (_, n) => ({ id: `g${n}`, name: `gender-reveal-${n + 1}.jpg`, metadata: { mimetype: 'image/jpeg' } }));
+const genderLists = [];
+galleryClient.storage = { from: () => ({
+  list: async (folder, { limit, offset }) => { genderLists.push(folder); return { data: genderObjects.slice(offset, offset + limit), error: null }; },
+}) };
+const renderGender = () => {
+  hookIndex = 0;
+  let tree = flatten(genderExports.default());
+  const mounted = tree.find(node => node.type === galleryExports.default);
+  if (mounted) tree = [...tree, ...flatten(galleryExports.default(mounted.props))];
+  return tree;
+};
+const genderTiles = nodes => nodes.filter(node => node.type === photoImage && /gender-reveal-/.test(node.props.src)).length;
+const genderMore = nodes => nodes.find(node => node.type === 'button' && /rounded-pill/.test(node.props.className ?? ''));
+hooks.length = 0; renderGender(); await settle();
+let genderTree = renderGender();
+assert.ok(genderTree.some(node => node.type === 'iframe' && node.props.title === 'Gender Reveal'));
+assert.equal(genderTiles(genderTree), 3);
+let genderPresses = 0;
+while (!genderMore(genderTree).props.disabled && genderPresses < 5) {
+  genderMore(genderTree).props.onClick(); genderPresses++;
+  renderGender(); await settle(); genderTree = renderGender();
+}
+assert.equal(genderTiles(genderTree), 6);
+assert.equal(genderPresses, 1, 'the press that shows the last photo must disable View More');
+assert.equal(genderMore(genderTree).props.disabled, true);
+assert.ok(genderLists.every(folder => folder === 'gender-reveal'));
+console.log('PASS: gender reveal pages its folder three at a time and settles on a disabled control after the last photo.');
 
 const blogSource = readFileSync(new URL('../src/app/(protected)/blogs/[slug]/BlogDetail.tsx', import.meta.url), 'utf8');
 const blogCode = ts.transpileModule(blogSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
