@@ -282,14 +282,14 @@ console.log('PASS: publish route and shared authorization reject unauthorized re
 
 const letterHtmlCode = ts.transpileModule(readFileSync(new URL('../src/lib/letterHtml.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const letterHtml = {};
-new Function('exports', letterHtmlCode)(letterHtml);
+new Function('require', 'exports', letterHtmlCode)(createRequire(import.meta.url), letterHtml);
 assert.equal(letterHtml.hasForeignMarkup(''), false);
 assert.equal(letterHtml.hasForeignMarkup('<h2>Month</h2><p><strong>b</strong> <em>i</em> <u>u</u> <s>s</s> 😊</p><ul><li>x</li></ul><ol><li>y</li></ol><blockquote><p>q</p></blockquote><p>a<br>b</p>'), false);
 // Attributes the editor would strip make markup foreign even on editable tags; the ones it keeps do not.
-for (const html of ['<p class="highlight">x</p>', '<strong id="a">x</strong>', '<p data-x="1">x</p>', '<h2 class="x">t</h2>', '<p><code class="language-js">x</code></p>', '<pre><code class="language-js extra">x</code></pre>', '<pre><code class="other">x</code></pre>']) {
+for (const html of ['<a title="a>b" data-x="1">x</a>', '<a class=\'x>y\' id="z">x</a>', '<p class="highlight">x</p>', '<strong id="a">x</strong>', '<p data-x="1">x</p>', '<h2 class="x">t</h2>', '<p><code class="language-js">x</code></p>', '<pre><code class="language-js extra">x</code></pre>', '<pre><code class="other">x</code></pre>']) {
   assert.equal(letterHtml.hasForeignMarkup(html), true, html);
 }
-for (const html of ['<a href="https://x" target="_blank" rel="noopener noreferrer nofollow">x</a>', '<a href="https://x" class="link" title="Mila">x</a>', '<ol start="3" type="a"><li>x</li></ol>', '<pre><code class="language-js">x</code></pre>', '<p>a<br/>b<br />c</p><hr>']) {
+for (const html of ['<a href="https://x" target="_blank" rel="noopener noreferrer nofollow">x</a>', '<a href="https://x" class="link" title="Mila">x</a>', '<ol start="3" type="a"><li>x</li></ol>', '<pre><code class="language-js">x</code></pre>', '<p>a<br/>b<br />c</p><hr>', '<p>2 &lt; 3 and a < b</p>', '<a title="a>b" href="x">x</a>']) {
   assert.equal(letterHtml.hasForeignMarkup(html), false, html);
 }
 for (const html of ['<img src="x">', '<iframe src="x"></iframe>', '<p style="color:red">x</p>', '<script>x</script>', '<p onclick="x">x</p>', '<a href="javascript:x">x</a>', '<div>x</div>', '<table></table>', '<h3>x</h3>']) {
