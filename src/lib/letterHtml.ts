@@ -7,9 +7,21 @@ const EDITABLE_TAGS = new Set([
 
 export const MAX_LETTER_HTML_LENGTH = 200_000;
 
+// Attributes the editor's schema keeps; any other attribute (class, id, data-*,
+// style...) would be stripped on load even when the tag itself is editable.
+const EDITABLE_ATTRIBUTES: Record<string, Set<string>> = {
+  a: new Set(['href', 'target', 'rel']),
+  ol: new Set(['start', 'type']),
+};
+
 export function hasForeignMarkup(html: string) {
-  for (const [, tag] of html.matchAll(/<\/?\s*([a-z][a-z0-9-]*)/gi)) {
-    if (!EDITABLE_TAGS.has(tag.toLowerCase())) return true;
+  for (const [, tag, attributes] of html.matchAll(/<\/?\s*([a-z][a-z0-9-]*)([^>]*)>?/gi)) {
+    const name = tag.toLowerCase();
+    if (!EDITABLE_TAGS.has(name)) return true;
+    const allowed = EDITABLE_ATTRIBUTES[name];
+    for (const [, attribute] of attributes.matchAll(/([^\s"'=<>\/]+)\s*(?:=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?/g)) {
+      if (!allowed?.has(attribute.toLowerCase())) return true;
+    }
   }
   return /\sstyle\s*=|\son[a-z]+\s*=|javascript:/i.test(html);
 }

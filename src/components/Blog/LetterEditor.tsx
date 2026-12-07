@@ -87,7 +87,7 @@ function HtmlLetterEditor({ slug, initialHtml, onSaved, onCancel, onSwitch }: Mo
         <label htmlFor="letter-html" className="form-label mb-0">Letter text</label>
         <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => onSwitch(html)}
           disabled={isSaving || hasForeignMarkup(html)}
-          title={hasForeignMarkup(html) ? 'This HTML has headings, spans, styles or images the formatting editor cannot keep.' : undefined}>
+          title={hasForeignMarkup(html) ? 'This HTML has headings, spans, classes, styles or images the formatting editor cannot keep.' : undefined}>
           Formatted
         </button>
       </div>

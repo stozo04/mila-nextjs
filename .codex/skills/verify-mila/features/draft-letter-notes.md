@@ -15,7 +15,7 @@ Steven can write or revise any letter's body from the letter page — draft or p
 - `notes-cancel` discards unsaved edits and restores the rendered draft unchanged.
 - `notes-error` keeps the editor open with the typed text and shows the server's message when a save fails.
 - `notes-guard` rejects anonymous callers (401), non-admins (403), and an unknown slug (404) server-side.
-- `notes-html` opens a plain HTML text box labelled `Letter text`, instead of the formatting editor, on a letter whose body contains markup the formatting editor cannot represent (spans, `h5`, inline styles, images), so that markup is never silently dropped.
+- `notes-html` opens a plain HTML text box labelled `Letter text`, instead of the formatting editor, on a letter whose body contains markup the formatting editor cannot represent (spans, `h5`, classes or other attributes, inline styles, images), so that markup is never silently dropped.
 - `notes-mode-switch` lets the admin choose **Edit HTML** in the formatting editor to edit or paste raw HTML, and **Formatted** in the HTML box to go back. **Formatted** is disabled while the HTML holds markup the formatting editor would drop. HTML pasted into the HTML box is saved and rendered as markup.
 - `notes-unsafe` rejects scripts, embedded frames, forms, and inline event handlers server-side (400), whichever editor sent them.
 

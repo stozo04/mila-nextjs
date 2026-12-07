@@ -285,6 +285,13 @@ const letterHtml = {};
 new Function('exports', letterHtmlCode)(letterHtml);
 assert.equal(letterHtml.hasForeignMarkup(''), false);
 assert.equal(letterHtml.hasForeignMarkup('<h2>Month</h2><p><strong>b</strong> <em>i</em> <u>u</u> <s>s</s> 😊</p><ul><li>x</li></ul><ol><li>y</li></ol><blockquote><p>q</p></blockquote><p>a<br>b</p>'), false);
+// Attributes the editor would strip make markup foreign even on editable tags; the ones it keeps do not.
+for (const html of ['<p class="highlight">x</p>', '<strong id="a">x</strong>', '<p data-x="1">x</p>', '<h2 class="x">t</h2>']) {
+  assert.equal(letterHtml.hasForeignMarkup(html), true, html);
+}
+for (const html of ['<a href="https://x" target="_blank" rel="noopener noreferrer nofollow">x</a>', '<ol start="3"><li>x</li></ol>', '<p>a<br/>b<br />c</p><hr>']) {
+  assert.equal(letterHtml.hasForeignMarkup(html), false, html);
+}
 for (const html of ['<img src="x">', '<iframe src="x"></iframe>', '<p style="color:red">x</p>', '<script>x</script>', '<p onclick="x">x</p>', '<a href="javascript:x">x</a>', '<div>x</div>', '<table></table>', '<h3>x</h3>']) {
   assert.equal(letterHtml.hasForeignMarkup(html), true, html);
 }
@@ -1012,6 +1019,13 @@ byText(editorTree, 'Formatted').props.onClick(); hooks.length = 2;
 editorTree = renderEditor();
 assert.equal(editorTree.some(node => node.type === 'textarea'), false);
 assert.equal(fakeEditorHtml, '<p>Hi <em>Mila</em></p>');
+// A class on an otherwise editable tag keeps the letter in HTML: the formatting editor would strip it.
+byText(renderEditor(), 'Edit HTML').props.onClick(); hooks.length = 2;
+editorTree = renderEditor();
+editorTree.find(node => node.type === 'textarea').props.onChange({ target: { value: '<p class="highlight">Hi</p>' } });
+assert.equal(byText(renderEditor(), 'Formatted').props.disabled, true);
+hooks.length = 0;
+assert.ok(expand(editorExports.default({ ...editorProps, initialHtml: '<p class="highlight">Hi</p>' })).some(node => node.type === 'textarea'), 'a letter with classes opens as HTML');
 console.log('PASS: real letter editor switches between Formatted and HTML, saves pasted HTML as markup, and keeps HTML-only markup out of the formatting editor.');
 
 const navSource = readFileSync(new URL('../src/components/Shared/TopNav/page.tsx', import.meta.url), 'utf8');
