@@ -6,7 +6,7 @@ A journey card is one month of Mila's life: a heading built from the card's mess
 
 - `card-header` shows the card's message (or title) and its date.
 - `card-back` returns to the year listing from a dynamic-year card.
-- `card-gallery` lists the month's photos from `birthday/<slug>`, three at a time.
+- `card-gallery` lists the month's photos and videos from `birthday/<slug>`, three at a time. A video (`.mp4`, `.mov`, `.m4v`, `.webm`) renders as a playable `<video>` with controls, never as an `<img>`; files that are neither photo nor video (`rename_log.txt`, `.keep`) are not shown.
 - `card-upload` shows a drop zone and file input to the admin only. Mutating — presence only.
 - `card-upload-validation` rejects anything but a `.jpg`/`.jpeg` JPEG up to 50 MB.
 - `card-upload-status` announces "Uploading N of M", then uploaded and failed counts.
@@ -42,6 +42,7 @@ Preconditions:
 
 ## Gotchas
 
+- **Videos must play.** `birthday/three-years-six-months` holds a dozen `.mp4` files. On that card, a gallery tile showing a broken-image icon with a filename like `open-uri20261103-1-mk7u96.mp4` is the 2026-12 bug where videos were rendered as `<img>` — a failure, not a slow load. Videos play inline and do not open the photo preview, so they never get the featured/detail role controls.
 - **The uploader has no confirmation step.** Choosing files starts the upload immediately in the `change` handler, and a drop starts it on `drop`. There is no "are you sure" and no way to cancel — which is exactly why attaching a file is forbidden during verification.
 - Every month's photos live under `birthday/<slug>`, including months that have nothing to do with a birthday. The folder name is not a bug.
 - The upload loop stops at the **first** failure and reports "N uploaded, 1 failed, M not attempted". A partial batch is the designed behavior; the remaining files must be reselected. Do not report a partial count as a lost batch.

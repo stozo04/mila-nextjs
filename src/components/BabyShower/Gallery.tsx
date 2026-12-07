@@ -8,6 +8,15 @@ import { Modal } from 'react-bootstrap';
 import type { Blog } from '@/types/blog';
 import { mediaUrl, toMediaUrl } from '@/lib/media';
 
+// Month folders hold short phone videos alongside photos. They have to go in a
+// <video>, not an <img>: an <img> pointed at an .mp4 renders as a broken image
+// showing its alt text. Anything else in a folder (rename logs, .keep markers)
+// is neither, so it is not shown at all.
+const VIDEO_EXT = /\.(mp4|m4v|mov|webm)$/i;
+const PHOTO_EXT = /\.(jpe?g|png|webp|gif|avif)$/i;
+const isVideo = (file: FileObject) => String(file.metadata?.mimetype ?? '').startsWith('video/') || VIDEO_EXT.test(file.name);
+const isPhoto = (file: FileObject) => String(file.metadata?.mimetype ?? '').startsWith('image/') || PHOTO_EXT.test(file.name);
+
 type GalleryProps = {
     folder: string; // e.g., 'houston' or 'dallas'
     limit?: number;
@@ -46,7 +55,7 @@ const Gallery: React.FC<GalleryProps> = ({ folder, limit = 3, letterImages, rend
                 if (data.length < limit) {
                     setHasMore(false);
                 }
-                const photos = data.filter(image => image.id && image.name !== '.emptyFolderPlaceholder');
+                const photos = data.filter(image => image.id && (isPhoto(image) || isVideo(image)));
                 setImages(prevImages => offset > 0 ? [...prevImages, ...photos] : photos);
             }
         } catch (error) {
@@ -94,7 +103,17 @@ const Gallery: React.FC<GalleryProps> = ({ folder, limit = 3, letterImages, rend
                     return (
                         <div key={image.name} className="col">
                             <div className="card h-100" style={roles ? { boxShadow: '0 0 0 2px #d48ca8, 0 0 16px #d48ca866' } : undefined}>
-                                <button type="button" className="border-0 p-0 bg-transparent rounded" aria-label={`View photo ${image.name}`} onClick={() => setSelectedImage(image.name)}>
+                                {isVideo(image) ? (
+                                    <video
+                                        src={url}
+                                        controls
+                                        playsInline
+                                        preload="metadata"
+                                        aria-label={`Video ${image.name}`}
+                                        className="card-img-top bg-dark"
+                                        style={{ width: '100%', height: 300, objectFit: 'cover' }}
+                                    />
+                                ) : <button type="button" className="border-0 p-0 bg-transparent rounded" aria-label={`View photo ${image.name}`} onClick={() => setSelectedImage(image.name)}>
                                     <Suspense fallback={
                                         <div className="placeholder-glow" style={{ height: '300px' }}>
                                             <span className="placeholder col-12 h-100"></span>
@@ -110,7 +129,7 @@ const Gallery: React.FC<GalleryProps> = ({ folder, limit = 3, letterImages, rend
                                             style={{ objectFit: "cover" }}
                                         />
                                     </Suspense>
-                                </button>
+                                </button>}
                                 {roles && <span className="small fw-semibold text-center py-1" style={{ color: '#8c1745', background: '#fff7fa' }}>{roles}</span>}
                             </div>
                         </div>
