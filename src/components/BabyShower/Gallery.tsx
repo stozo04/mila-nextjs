@@ -31,6 +31,8 @@ const Gallery: React.FC<GalleryProps> = ({ folder, limit = 3, letterImages, rend
     // be a synchronous setState in an effect body — an extra render pass.
     const [isLoading, setIsLoading] = useState<boolean>(true);
     const [offset, setOffset] = useState<number>(0);
+    // Bumped by View More so a retry after a failed page refetches the same offset.
+    const [request, setRequest] = useState<number>(0);
     const [nextOffset, setNextOffset] = useState<number>(0);
     const [selectedImage, setSelectedImage] = useState<string | null>(null);
     const [hasMore, setHasMore] = useState<boolean>(true);
@@ -91,7 +93,7 @@ const Gallery: React.FC<GalleryProps> = ({ folder, limit = 3, letterImages, rend
         // That is a refactor of a working gallery, not a lint fix.
         // eslint-disable-next-line react-hooks/set-state-in-effect
         fetchImages();
-    }, [offset, folder, limit]);
+    }, [offset, request, folder, limit]);
 
     const handleViewMore = () => {
         // Loading is flipped here rather than in fetchImages: an event handler
@@ -100,6 +102,7 @@ const Gallery: React.FC<GalleryProps> = ({ folder, limit = 3, letterImages, rend
         setIsLoading(true);
         setError('');
         setOffset(nextOffset);
+        setRequest(prev => prev + 1);
     };
 
     return (

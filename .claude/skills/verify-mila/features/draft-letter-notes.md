@@ -47,6 +47,7 @@ Preconditions:
 ## Gotchas
 
 - **Saved text is the letter.** There is no separate private notes field: whatever is in the draft when **Publish Letter** is pressed is what readers see. On a published letter, **Save** is immediately live for readers — there is no unpublish.
+- Narration is tied to the letter's last save: a clip whose generation started before the save is never served afterwards, even if it finishes later or the cleanup delete failed. The first **Listen** after an edit therefore generates (and bills) a fresh reading.
 - Saving a published letter does not refresh the search index; letter search shows the old text until the index is rebuilt on the admin search-index page.
 - The editor saves HTML, the same format published letters use. Photos, videos, and inline colours are not typed here — images come from the journey card gallery's featured/detail buttons. Markup the formatting editor cannot represent switches **Edit** to the HTML text box (`notes-html`).
 - There is no emoji button: browsers cannot open the operating system's picker from a page, so emoji come from the system picker or keyboard.

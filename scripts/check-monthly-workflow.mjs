@@ -340,18 +340,22 @@ const draftResponse = await draftHandlers.POST(draftRequest(goodDraft), publishP
 assert.equal(draftResponse.status, 200);
 assert.equal(draftResponse.headers.get('Cache-Control'), 'no-store');
 assert.equal((await draftResponse.json()).blog.is_draft, true);
-assert.deepEqual(updates, [{ content: goodDraft.html }]);
+assert.equal(updates.length, 1);
+assert.equal(updates[0].content, goodDraft.html);
+assert.ok(Math.abs(Date.parse(updates[0].updated_at) - Date.now()) < 5000, 'a save stamps updated_at so older narration is ignored');
+assert.deepEqual(Object.keys(updates[0]).sort(), ['content', 'updated_at']);
 assert.deepEqual(queryFilters, [['slug', 'three-years-three-months']]);
 assert.deepEqual(narrationDeletes, []);
 assert.equal((await draftHandlers.POST(draftRequest({ html: '' }), publishParams)).status, 200);
-assert.deepEqual(updates[1], { content: '' });
+assert.equal(updates[1].content, '');
 // A published letter stays published, accepts HTML the rich editor cannot represent, and drops its cached narration.
 savedIsDraft = false; updates = [];
 const rawHtml = { html: '<p style="color:red"><span>Hi</span></p><img src="x">' };
 const publishedResponse = await draftHandlers.POST(draftRequest(rawHtml), publishParams);
 assert.equal(publishedResponse.status, 200);
 assert.equal((await publishedResponse.json()).blog.is_draft, false);
-assert.deepEqual(updates, [{ content: rawHtml.html }]);
+assert.equal(updates[0].content, rawHtml.html);
+assert.equal('is_draft' in updates[0], false);
 assert.deepEqual(narrationDeletes, [['slug', 'three-years-three-months']]);
 matchingDraft = false;
 assert.equal((await draftHandlers.POST(draftRequest(goodDraft), publishParams)).status, 404);
@@ -366,7 +370,7 @@ const audioHandlers = {};
 const audioCode = ts.transpileModule(readFileSync(new URL('../src/app/api/blog/[slug]/audio/route.ts', import.meta.url), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
-let audioIsDraft = true, audioCacheReads = 0;
+let ttsCalls = 0, audioIsDraft = true, audioCacheReads = 0, audioCreatedAt = '2026-12-07T16:00:00+00:00', letterUpdatedAt = '2026-12-07T15:59:59.5';
 const audioClient = { from(table) {
   const filters = [];
   const query = {
@@ -375,10 +379,10 @@ const audioClient = { from(table) {
     async single() {
       if (table === 'blog_audio') {
         audioCacheReads++;
-        return { data: { audio_data: Buffer.from('cached audio').toString('base64') } };
+        return { data: { audio_data: Buffer.from('cached audio').toString('base64'), created_at: audioCreatedAt } };
       }
       assert.equal(table, 'blogs');
-      const row = { slug: 'three-years-three-months', title: 'A letter', content: 'Private words', is_draft: audioIsDraft };
+      const row = { slug: 'three-years-three-months', title: 'A letter', content: 'Private words', is_draft: audioIsDraft, updated_at: letterUpdatedAt };
       return filters.every(([column, value]) => row[column] === value)
         ? { data: row, error: null } : { data: null, error: { code: 'PGRST116' } };
     },
@@ -387,7 +391,7 @@ const audioClient = { from(table) {
 } };
 new Function('require', 'exports', 'process', audioCode)(name => {
   if (name === '@supabase/supabase-js') return { createClient: () => audioClient };
-  if (name === 'openai') return { default: class {} };
+  if (name === 'openai') return { default: class { audio = { speech: { create: async () => { ttsCalls++; throw new Error('offline TTS'); } } }; } };
   throw new Error(`Unexpected audio import: ${name}`);
 }, audioHandlers, { env: { SUPABASE_SERVICE_ROLE_KEY: 'offline-only', OPENAI_API_KEY: 'offline-only' } });
 assert.equal((await audioHandlers.GET(new Request('http://localhost/api/blog/three-years-three-months/audio'), publishParams)).ok, false);
@@ -397,7 +401,21 @@ const audioResponse = await audioHandlers.GET(new Request('http://localhost/api/
 assert.equal(audioResponse.status, 200);
 assert.equal(await audioResponse.text(), 'cached audio');
 assert.equal(audioCacheReads, 1);
-console.log('PASS: actual audio route blocks draft content before cache/TTS while retaining published cached audio.');
+// Letters are private and editable, so no browser or CDN may replay a reading.
+assert.equal(audioResponse.headers.get('Cache-Control'), 'private, no-store');
+// A clip whose synthesis started before the letter's last edit is never served
+// (covers a failed cleanup delete and an in-flight generation of the old text).
+letterUpdatedAt = '2026-12-07T16:00:00.5';
+const quietError = console.error; console.error = () => {};
+const staleAudio = await audioHandlers.GET(new Request('http://localhost/api/blog/three-years-three-months/audio'), publishParams);
+console.error = quietError;
+assert.notEqual(await staleAudio.text(), 'cached audio');
+assert.equal(audioCacheReads, 2);
+assert.ok(ttsCalls > 0, 'a stale clip falls through to fresh narration (offline stub here)');
+assert.equal(ttsCalls > 0 && (await audioHandlers.GET(new Request('http://localhost/api/blog/three-years-three-months/audio'), { params: Promise.resolve({ slug: 'x' }) })).ok, false);
+letterUpdatedAt = null;
+assert.equal(await (await audioHandlers.GET(new Request('http://localhost/api/blog/three-years-three-months/audio'), publishParams)).text(), 'cached audio');
+console.log('PASS: actual audio route blocks draft content before cache/TTS, serves published cached audio privately, and ignores clips older than the last edit.');
 
 const imageHandlers = {};
 const imageCode = ts.transpileModule(readFileSync(new URL('../src/app/api/blog/[slug]/images/route.ts', import.meta.url), 'utf8'), {
@@ -710,6 +728,30 @@ assert.deepEqual(tileNames(paged), ['View photo a.jpg', 'Video b.mp4', 'View pho
 assert.equal(viewMore(paged).props.disabled, true, 'only non-media objects remain, so View More must be disabled');
 assert.equal(new Set(tileNames(paged)).size, 3);
 console.log('PASS: gallery pages by visible photos/videos, skips non-media objects, and disables View More when no visible item remains.');
+// A failed page must not strand View More on "Loading...": pressing it again retries the same page.
+let failNextList = false;
+galleryClient.storage = { from: () => ({
+  list: async (folder, { limit, offset }) => failNextList
+    ? (failNextList = false, { data: null, error: { message: 'offline' } })
+    : { data: folderObjects.slice(offset, offset + limit), error: null },
+}) };
+const consoleError = console.error; console.error = () => {};
+hooks.length = 0; renderGallery(pagedProps); await settle();
+paged = renderGallery(pagedProps);
+failNextList = true;
+viewMore(paged).props.onClick();
+renderGallery(pagedProps); await settle();
+paged = renderGallery(pagedProps);
+assert.ok(paged.some(node => node.props?.role === 'alert'));
+assert.equal(viewMore(paged).props.disabled, false);
+viewMore(paged).props.onClick();
+renderGallery(pagedProps); await settle();
+paged = renderGallery(pagedProps);
+console.error = consoleError;
+assert.equal(paged.some(node => node.props?.role === 'alert'), false);
+assert.deepEqual(tileNames(paged), ['View photo a.jpg', 'Video b.mp4', 'View photo c.jpg']);
+assert.equal(viewMore(paged).props.disabled, true);
+console.log('PASS: gallery View More retries the same page after a failed load instead of staying on Loading.');
 // The gender reveal page must stop paging at the end of its folder (it once kept View More enabled forever).
 const genderCode = ts.transpileModule(readFileSync(new URL('../src/app/(protected)/gender-reveal/page.tsx', import.meta.url), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
@@ -758,7 +800,7 @@ const blogSource = readFileSync(new URL('../src/app/(protected)/blogs/[slug]/Blo
 const blogCode = ts.transpileModule(blogSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
 const blogExports = {};
 let draftRow = { slug: 'three-years-three-months', title: 'Letter', date: '2026-08-30', content: 'A letter', is_draft: true };
-let publishFails = false, publishFetches = 0;
+let publishFails = false, publishFetches = 0, audioFetches = 0, audioReply;
 const draftEditorStub = () => null;
 const blogClient = {
   rpc: async () => ({ data: adminAllowed }),
@@ -777,6 +819,11 @@ new Function('require', 'exports', 'fetch', blogCode)(name => {
   if (name === 'react-icons/fa') return { FaPen: () => null };
   throw new Error(`Unexpected blog import: ${name}`);
 }, blogExports, async (url, options) => {
+  if (url === '/api/blog/three-years-three-months/audio') {
+    assert.equal(options.cache, 'no-store');
+    audioFetches++;
+    return Array.isArray(audioReply) ? audioReply.shift() : audioReply;
+  }
   assert.equal(url, '/api/blog/three-years-three-months/publish');
   assert.equal(options.method, 'POST');
   publishFetches++;
@@ -824,6 +871,36 @@ blogTree = await loadBlog();
 editButton(blogTree).props.onClick();
 blogTree = renderBlog();
 assert.equal(editorNode(blogTree).props.initialHtml, '<p>x</p><img src="y">');
+// A Listen request started before a save must not put the old reading on the page.
+draftRow.content = 'A letter';
+blogTree = await loadBlog();
+let releaseAudio;
+audioReply = new Promise(resolve => { releaseAudio = resolve; });
+const listening = listenButton(blogTree).props.onClick();
+await settle();
+assert.equal(audioFetches, 1);
+editButton(renderBlog()).props.onClick();
+editorNode(renderBlog()).props.onSaved({ ...draftRow, content: '<p>Rewritten</p>' });
+releaseAudio({ status: 200, ok: true, blob: async () => new Blob(['old reading'], { type: 'audio/mpeg' }) });
+await listening;
+blogTree = renderBlog();
+assert.equal(blogTree.some(node => node.props?.className === 'modern-audio-player'), false, 'stale narration must be dropped');
+assert.equal(listenButton(blogTree).props.disabled, false);
+// Polling (202) stays inside one Listen call: the spinner holds until the clip arrives.
+blogTree = await loadBlog();
+audioReply = [{ status: 202, ok: true }, { status: 200, ok: true, blob: async () => new Blob(['new reading'], { type: 'audio/mpeg' }) }];
+const realTimeout = globalThis.setTimeout;
+globalThis.setTimeout = fn => realTimeout(fn, 0);
+const polling = listenButton(blogTree).props.onClick();
+await settle();
+assert.equal(listenButton(renderBlog()).props.disabled, true, 'spinner stays while the route answers 202');
+await polling;
+globalThis.setTimeout = realTimeout;
+blogTree = renderBlog();
+assert.equal(audioFetches, 3);
+assert.ok(blogTree.some(node => node.props?.className === 'modern-audio-player'));
+assert.equal(listenButton(blogTree).props.disabled, false);
+draftRow.content = '<p>x</p><img src="y">';
 draftRow.content = 'A letter';
 draftRow.is_draft = true;
 blogTree = await loadBlog();

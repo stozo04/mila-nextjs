@@ -50,6 +50,9 @@ const BlogDetailPage = ({ slug }: { slug: string }) => {
   const [publishError, setPublishError] = useState('');
   const [isEditing, setIsEditing] = useState(false);
   const audioRef = useRef<HTMLAudioElement>(null);
+  // Bumped when the letter text changes, so a narration request started for the
+  // old text cannot put its clip back on the page.
+  const audioGeneration = useRef(0);
 
   // Load blog data
   useEffect(() => {
@@ -97,9 +100,12 @@ const BlogDetailPage = ({ slug }: { slug: string }) => {
   const handleLetterSaved = (saved: Blog) => {
     setBlog(saved);
     setIsEditing(false);
-    // The server discarded the old narration, so drop any audio loaded this visit too.
+    // The server stops serving the old narration, so drop any audio loaded or
+    // still loading this visit too.
+    audioGeneration.current++;
     if (audioUrl) URL.revokeObjectURL(audioUrl);
     setAudioUrl(null);
+    setIsAudioLoading(false);
     setPublishNotice(saved.is_draft ? 'Draft saved.' : 'Letter saved.');
   };
 
@@ -114,20 +120,23 @@ const BlogDetailPage = ({ slug }: { slug: string }) => {
       return;
     }
   
+    const generation = audioGeneration.current;
+    const isCurrent = () => generation === audioGeneration.current;
+    setIsAudioLoading(true);
     try {
-      setIsAudioLoading(true);
-  
-      const fetchAndPlay = async () => {
+      // The route answers 202 while a long letter is still being generated;
+      // keep polling inside this call so the spinner and error handling cover it.
+      for (;;) {
         const res = await fetch(`/api/blog/${encodeURIComponent(slug)}/audio`, {
           headers: { Accept: "audio/mpeg,application/json" },
+          cache: "no-store",
         });
-  
+        if (!isCurrent()) return;
         if (res.status === 202) {
-          // Still generating → poll again in 2s
-          setTimeout(fetchAndPlay, 2000);
-          return;
+          await new Promise(resolve => setTimeout(resolve, 2000));
+          if (!isCurrent()) return;
+          continue;
         }
-  
         if (!res.ok) {
           let details = "";
           try {
@@ -136,17 +145,15 @@ const BlogDetailPage = ({ slug }: { slug: string }) => {
           } catch {}
           throw new Error(details || `${res.status} ${res.statusText}`);
         }
-  
         const blob = await res.blob();
-        const url = URL.createObjectURL(blob);
-        setAudioUrl(url);
-  
-        // Play once URL is set
+        if (!isCurrent()) return;
+        setAudioUrl(URL.createObjectURL(blob));
+        // Play once the player has rendered with the new URL.
         setTimeout(() => audioRef.current?.play(), 0);
-      };
-  
-      await fetchAndPlay();
+        return;
+      }
     } catch (err) {
+      if (!isCurrent()) return;
       console.error("Audio fetch error:", err);
       const errorMessage =
         err instanceof Error
@@ -156,7 +163,7 @@ const BlogDetailPage = ({ slug }: { slug: string }) => {
         `Sorry, unable to fetch audio. ${errorMessage}\n\nNote: Longer blog posts may take more time to generate audio.`
       );
     } finally {
-      setIsAudioLoading(false);
+      if (isCurrent()) setIsAudioLoading(false);
     }
   };
   

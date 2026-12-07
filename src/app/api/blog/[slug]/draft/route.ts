@@ -21,16 +21,18 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
   if (hasUnsafeMarkup(html)) {
     return Response.json({ error: 'The letter contains scripts, embeds, or event handlers, which letters cannot store.' }, { status: 400 });
   }
+  // updated_at marks the edit so the audio route never serves narration that
+  // started before it (blogs.updated_at is UTC without a zone).
   const { data: blog, error } = await supabase.from('blogs')
-    .update({ content: html }).eq('slug', slug).select('*').maybeSingle();
+    .update({ content: html, updated_at: new Date().toISOString() }).eq('slug', slug).select('*').maybeSingle();
   if (error) return Response.json({ error: 'Unable to save the letter. Your text is still in the editor; try again.' }, { status: 500 });
   if (!blog) return Response.json({ error: 'This letter is unavailable. Copy your text, then reload the page.' }, { status: 404 });
   if (!blog.is_draft) await discardNarration(slug);
   return Response.json({ blog }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
-// The narration cache is keyed by slug, so a published letter's old audio must go
-// when its text changes. blog_audio is service-role only (no client grants).
+// Cleanup only: the audio route already ignores a clip older than the edit, so a
+// failed delete cannot replay old text. blog_audio is service-role only.
 async function discardNarration(slug: string) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) return console.error('Letter saved but narration cache not cleared: SUPABASE_SERVICE_ROLE_KEY is not set.');

@@ -61,21 +61,28 @@ function chunkText(input: string, target = 900, maxChunks = 6): string[] {
   return chunks;
 }
 
-// Simple table cache (your schema)
-async function getCachedAudio(supabase: SupabaseClient, slug: string) {
+// Narration cache, one row per slug. A row is only valid if its synthesis
+// started at or after the letter's last edit (blogs.updated_at, stamped by the
+// letter save route), so a clip of older text is never served: not after a
+// failed cleanup delete, and not when an in-flight generation for the old text
+// finishes after the letter was saved.
+const asUtc = (value: string) => Date.parse(/(Z|[+-]\d\d:?\d\d)$/.test(value) ? value : `${value}Z`);
+async function getCachedAudio(supabase: SupabaseClient, slug: string, letterUpdatedAt: string | null) {
   const { data } = await supabase
     .from("blog_audio")
-    .select("audio_data")
+    .select("audio_data, created_at")
     .eq("slug", slug)
     .single();
   const b64 = data?.audio_data as string | undefined;
-  return b64 ? b64ToBytes(b64) : null;
+  if (!b64) return null;
+  if (letterUpdatedAt && !(asUtc(data!.created_at) >= asUtc(letterUpdatedAt))) return null;
+  return b64ToBytes(b64);
 }
-async function saveAudioToCache(supabase: SupabaseClient, slug: string, bytes: Buffer) {
+async function saveAudioToCache(supabase: SupabaseClient, slug: string, bytes: Buffer, startedAt: string) {
   await supabase.from("blog_audio").upsert({
     slug,
     audio_data: bytesToB64(bytes),
-    created_at: new Date().toISOString(),
+    created_at: startedAt,
   });
 }
 
@@ -121,6 +128,7 @@ export async function GET(
   { params }: { params: Promise<{ slug: string }> }
 ) {
   const started = Date.now();
+  const startedAt = new Date(started).toISOString();
   try {
     const { slug } = await params;
     if (!slug) return json(400, { error: "Missing slug" });
@@ -133,7 +141,7 @@ export async function GET(
     // 1) Blog
     const { data: blog, error } = await supabase
       .from("blogs")
-      .select("id, slug, title, content")
+      .select("id, slug, title, content, updated_at")
       .eq("slug", slug)
       .eq("is_draft", false)
       .single();
@@ -146,13 +154,13 @@ export async function GET(
     if (speakText.length < 8) return json(400, { error: "Empty blog content" });
 
     // 3) Cache
-    const cached = await getCachedAudio(supabase, slug);
+    const cached = await getCachedAudio(supabase, slug, blog.updated_at);
     if (cached) {
       return new Response(cached, {
         status: 200,
         headers: {
           "Content-Type": "audio/mpeg",
-          "Cache-Control": "public, max-age=86400",
+          "Cache-Control": "private, no-store",
           "Content-Length": String(cached.byteLength),
         },
       });
@@ -178,13 +186,13 @@ export async function GET(
     }
 
     const finalBytes = Buffer.concat(buffers);
-    await saveAudioToCache(supabase, slug, finalBytes);
+    await saveAudioToCache(supabase, slug, finalBytes, startedAt);
 
     return new Response(finalBytes, {
       status: 200,
       headers: {
         "Content-Type": "audio/mpeg",
-        "Cache-Control": "public, max-age=86400",
+        "Cache-Control": "private, no-store",
         "Content-Length": String(finalBytes.length),
         "X-Gen-Time": String(Date.now() - started),
         "X-Chunks": String(parts.length),
