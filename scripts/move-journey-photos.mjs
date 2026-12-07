@@ -6,6 +6,7 @@
 //
 // Preview: node scripts/move-journey-photos.mjs --from <slug> --to <slug> --since <ISO> --until <ISO> --expect <n>
 // Apply:   add --apply
+// In a Claude cloud session, prefix with NODE_USE_ENV_PROXY=1 so fetch goes through the proxy.
 //
 // Afterwards run Admin > Build search index: it drops index entries (and faces) for the
 // old paths and indexes the photos at their new paths.
@@ -33,15 +34,20 @@ if (!SLUG.test(values.from ?? '') || !SLUG.test(values.to ?? '') || values.from 
 try { process.loadEnvFile(fileURLToPath(new URL('../.env.local', import.meta.url))); }
 catch (error) { if (error.code !== 'ENOENT') throw error; }
 const { NEXT_PUBLIC_SUPABASE_URL: url, NEXT_PUBLIC_SUPABASE_ANON_KEY: key, MILA_ADMIN_EMAIL: email, MILA_ADMIN_PASSWORD: password } = process.env;
-if (!url || !key || !email || !password) {
-  console.error('Set NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY, MILA_ADMIN_EMAIL and MILA_ADMIN_PASSWORD in .env.local.');
-  process.exit(1);
-}
+if (!url || !key) { console.error('Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY in .env.local.'); process.exit(1); }
 const client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
-const { error: signInError } = await client.auth.signInWithPassword({ email, password });
-if (signInError) { console.error(`Sign-in failed: ${signInError.message}`); process.exit(1); }
-const { data: isAdmin } = await client.rpc('is_mila_admin');
-if (isAdmin !== true) { console.error('This account is not the Mila admin.'); process.exit(1); }
+if (email && password) {
+  // On your own machine: sign in as the Mila admin.
+  const { error: signInError } = await client.auth.signInWithPassword({ email, password });
+  if (signInError) { console.error(`Sign-in failed: ${signInError.message}`); process.exit(1); }
+  const { data: isAdmin } = await client.rpc('is_mila_admin');
+  if (isAdmin !== true) { console.error('This account is not the Mila admin.'); process.exit(1); }
+} else {
+  // In a Claude cloud session: no password here. The session's network proxy swaps in the
+  // service-role key saved as a network secret for the Supabase host; without it every read
+  // below comes back empty, the counts cannot match, and nothing is moved.
+  console.log('No admin login configured: relying on the network secret for the Supabase host.');
+}
 
 const { data: card } = await client.from('journey_cards').select('slug').eq('slug', values.to).maybeSingle();
 if (!card) { console.error(`No month "${values.to}" exists.`); process.exit(1); }
