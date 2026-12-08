@@ -125,15 +125,6 @@ Don’t
 - Vector store not found
   - Correct or recreate the vector store in the OpenAI project associated with your API key.
 
-## Release Notes (recent changes)
-
-- Added OpenAI ChatKit embed (`ChatKitWidget`) and `/api/chatkit/session`
-- ChatKit was subsequently parked: `layout.tsx` mounts `OpenAIChatBot` and comments out
-  `ChatKitWidget`. An earlier note here claimed the reverse — corrected 2026-09-02 against
-  the running app.
-- Added `OPENAI_CHATKIT_WORKFLOW_ID` env var alongside existing OpenAI config
-- Node moved to 22.x; `.nvmrc` and `.node-version` had lagged at 20 and now match the manifest
-
 ## Framework guidance
 
 Read the relevant installed guide under node_modules/next/dist/docs/ from the repository root before writing Next.js code; heed breaking changes and deprecations. next.config.ts sets agentRules: false so Next dev does not overwrite the shared-instruction pointers. Keep this guidance current with the installed version.
@@ -142,4 +133,4 @@ Read the relevant installed guide under node_modules/next/dist/docs/ from the re
 
 Read [architecture and UI guidance](ARCHITECTURE_GUIDANCE.md) for the original project prompt's unique conventions. Paths in these documents are relative to the checkout root unless they are Markdown links.
 
-Feature specification review remains required for new product features. This instruction synchronization audit is already authorized and does not introduce a product feature. Explicit approval to prepare a month is handled by prepare-milas-month: preview, then create only the requested missing pair. Verification runs remain read-only and must not call billable routes or submit live writes.
+Feature specification review remains required for new product features. Explicit approval to prepare a month is handled by prepare-milas-month: preview, then create only the requested missing pair. Verification runs remain read-only and must not call billable routes or submit live writes.
