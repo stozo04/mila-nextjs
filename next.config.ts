@@ -2,6 +2,9 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   agentRules: false, // Shared framework guidance lives in docs/PROJECT_INSTRUCTIONS.md.
+  experimental: {
+    agentUpgrade: false,
+  },
   images: {
     remotePatterns: [
       // Only the public bucket the app reads from. Every host the image optimizer
