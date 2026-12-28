@@ -35,7 +35,7 @@
     "react-icons": "^5.7.0",
     "sass": "^1.109.0",
     "sharp": "^0.35.6",
-    "string-strip-html": "^13.7.8",
+    "string-strip-html": "^14.0.0",
     "three": "^0.187.0"
   },
   "devDependencies": {
